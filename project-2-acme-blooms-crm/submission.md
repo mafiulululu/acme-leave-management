@@ -198,22 +198,25 @@ cases the leads were identical before and after, ids and statuses included.
 
 ### GitHub Actions CI
 
-**Written and validated locally, but not yet executed on GitHub.** The workflow
-is `.github/workflows/acme-blooms-crm.yml`; it has not run because nothing has
-been pushed to `feature/week-2-crm` yet. Every command it runs has been run by
-hand on this machine and passed, and `docker compose config` validates the
-Compose file it uses — but I am not claiming a green workflow I have not seen.
+**Run on GitHub, green.** The workflow is
+`.github/workflows/acme-blooms-crm.yml`. Run #1 fired on the first push to
+`feature/week-2-crm` and every job passed:
+<https://github.com/mafiulululu/acme-leave-management/actions/runs/50293042165>
 
 It triggers on pushes to `feature/week-2-crm` and on pull requests targeting
 that branch, path-filtered to `project-2-acme-blooms-crm/**` and the workflow
-file itself. Four jobs:
+file itself. Four jobs, all `success`:
 
-| Job | What it does |
-| --- | --- |
-| **API** | `npm ci`, lint, typecheck, unit tests, build |
-| **API integration** | The same, plus a PostgreSQL service container, migrations, the seed and the integration suite |
-| **Web** | `npm ci`, lint, typecheck, production build |
-| **E2E** | Brings the whole stack up with Compose and runs the Playwright journeys |
+| Job | What it does | Result |
+| --- | --- | --- |
+| **API** | `npm ci`, lint, typecheck, unit tests, build | Passed |
+| **API integration** | The same, plus a PostgreSQL service container, migrations, the seed and the integration suite | Passed |
+| **Web** | `npm ci`, lint, typecheck, production build | Passed |
+| **E2E** | Brings the whole stack up with Compose and runs the Playwright journeys | Passed |
+
+The E2E job waits on the other three, so it also proves the pipeline order:
+the browser journeys only ran because lint, unit, integration, and both builds
+had already succeeded.
 
 ## Genuine known limitations
 
@@ -236,7 +239,6 @@ file itself. Four jobs:
   eight days into the past is the only way to observe a genuinely neglected one
   without waiting a week. It is test-only; the application never writes
   `updated_at` by hand.
-- **CI has not run.** See above.
 
 ## Documentation
 
