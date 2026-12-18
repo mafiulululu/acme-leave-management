@@ -1,0 +1,226 @@
+# Acme Blooms CRM — continuous integration.
+#
+# This workflow lives at the repository root because GitHub only reads
+# workflows from `.github/workflows`, but every job works inside
+# `project-2-acme-blooms-crm/` and nothing outside that folder is built,
+# tested or touched. The Leave Management project in the same repository is
+# never affected.
+#
+# It runs on pushes to `feature/week-2-crm` and on pull requests that target
+# that branch, and only when something inside the CRM folder (or this file)
+# actually changed.
+
+name: Acme Blooms CRM
+
+on:
+  push:
+    branches: [feature/week-2-crm]
+    paths:
+      - 'project-2-acme-blooms-crm/**'
+      - '.github/workflows/acme-blooms-crm.yml'
+  pull_request:
+    branches: [feature/week-2-crm]
+    paths:
+      - 'project-2-acme-blooms-crm/**'
+      - '.github/workflows/acme-blooms-crm.yml'
+  workflow_dispatch:
+
+# A newer push supersedes an older run on the same branch.
+concurrency:
+  group: acme-blooms-crm-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PROJECT: project-2-acme-blooms-crm
+  NODE_VERSION: '22'
+
+jobs:
+  # ---------------------------------------------------------------------
+  # The API's own code: style, the domain rules, and a compile.
+  # ---------------------------------------------------------------------
+  api:
+    name: API — lint, unit tests, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.PROJECT }}/api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ${{ env.PROJECT }}/api/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npx tsc --noEmit -p tsconfig.json
+
+      - name: Unit tests — the domain rules
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  # ---------------------------------------------------------------------
+  # The API against a real PostgreSQL: every functional requirement, over
+  # real HTTP, with no mocks.
+  # ---------------------------------------------------------------------
+  api-integration:
+    name: API — integration tests on PostgreSQL
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.PROJECT }}/api
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: acme_blooms_test
+          POSTGRES_USER: acme_blooms
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://acme_blooms:ci-only-not-a-secret@127.0.0.1:5432/acme_blooms_test
+      AUTH_TOKEN_SECRET: ci-only-signing-key-not-a-secret-at-least-32-chars
+      AUTH_TOKEN_LIFETIME_SECONDS: '28800'
+      AUTH_TOKEN_ISSUER: acme-blooms-crm
+      AUTH_TOKEN_AUDIENCE: acme-blooms-web
+      AUTH_COOKIE_NAME: acme_blooms_session
+      WEB_ORIGIN: http://localhost:3000
+      SEED_PASSWORD_OWNER: ci-owner-password
+      SEED_PASSWORD_KARIM: ci-karim-password
+      SEED_PASSWORD_SUMI: ci-sumi-password
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ${{ env.PROJECT }}/api/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build — the migration and seed scripts run from dist
+        run: npm run build
+
+      - name: Apply migrations
+        run: npm run migrate
+
+      - name: Seed the development data
+        run: npm run seed
+
+      - name: Integration tests
+        run: npm run test:integration
+
+  # ---------------------------------------------------------------------
+  # The web application: style, types, and a production compile.
+  # ---------------------------------------------------------------------
+  web:
+    name: Web — lint, typecheck, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ env.PROJECT }}/web
+    env:
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:3001
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ${{ env.PROJECT }}/web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+  # ---------------------------------------------------------------------
+  # The whole stack, brought up by Compose, driven through a real browser.
+  # ---------------------------------------------------------------------
+  e2e:
+    name: E2E — the stack in a browser
+    runs-on: ubuntu-latest
+    needs: [api, api-integration, web]
+    defaults:
+      run:
+        working-directory: ${{ env.PROJECT }}/e2e
+
+    env:
+      E2E_WEB_ORIGIN: http://localhost:3000
+      E2E_OWNER_EMAIL: owner@acmeblooms.com
+      E2E_OWNER_PASSWORD: owner-dev-password
+      E2E_SUMI_EMAIL: sumi@acmeblooms.com
+      E2E_SUMI_PASSWORD: sumi-dev-password
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: ${{ env.PROJECT }}/e2e/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      # Compose reads `.env`; `.env.example` carries the development values and
+      # is the only file in the repository that does. `.env` itself is
+      # gitignored, so it does not exist on a fresh checkout.
+      - name: Create .env from the example
+        working-directory: ${{ env.PROJECT }}
+        run: cp .env.example .env
+
+      - name: Bring the stack up
+        working-directory: ${{ env.PROJECT }}
+        run: docker compose up -d --build --wait
+
+      - name: Show the stack's logs if a later step fails
+        if: failure()
+        working-directory: ${{ env.PROJECT }}
+        run: docker compose logs --no-color
+
+      - name: Run the browser journeys
+        run: npx playwright test
+
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: ${{ env.PROJECT }}/e2e/playwright-report
+          retention-days: 7

@@ -1,0 +1,14 @@
+{
+  "name": "acme-blooms-crm-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Project 2 — Acme Blooms CRM. The end-to-end Playwright suite.",
+  "scripts": {
+    "test": "playwright test",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "@types/node": "^22.10.2"
+  }
+}

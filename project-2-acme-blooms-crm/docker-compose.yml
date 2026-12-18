@@ -1,0 +1,90 @@
+# Acme Blooms CRM — the whole stack in one command:
+#
+#   docker compose up --build
+#
+# Three services: `db`, `api` and `web`. The database is not published to the
+# host — only the API reaches it, over the Compose network by service name.
+# Every credential is read from `.env`; none is written here.
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      # The named volume survives `docker compose down`, so data is still there
+      # after a restart.
+      - crm_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    ports:
+      - '${API_PORT}:3000'
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET}
+      AUTH_TOKEN_LIFETIME_SECONDS: ${AUTH_TOKEN_LIFETIME_SECONDS}
+      AUTH_TOKEN_ISSUER: ${AUTH_TOKEN_ISSUER}
+      AUTH_TOKEN_AUDIENCE: ${AUTH_TOKEN_AUDIENCE}
+      AUTH_COOKIE_NAME: ${AUTH_COOKIE_NAME}
+      WEB_ORIGIN: ${WEB_ORIGIN}
+      SEED_PASSWORD_OWNER: ${SEED_PASSWORD_OWNER}
+      SEED_PASSWORD_KARIM: ${SEED_PASSWORD_KARIM}
+      SEED_PASSWORD_SUMI: ${SEED_PASSWORD_SUMI}
+    depends_on:
+      db:
+        condition: service_healthy
+    # Migrations run first, then the seed (idempotent), then the API starts.
+    # `exec` hands the process to node so signals reach it.
+    command: >
+      sh -c "node dist/seed/migrate.js && node dist/seed/seed.js && exec node dist/main.js"
+    healthcheck:
+      # `/api/health` is public and checks the database, so a healthy container
+      # is one that can actually serve traffic — not merely one whose process
+      # is alive.
+      test: ['CMD-SHELL', 'wget -q -O /dev/null --spider http://127.0.0.1:3000/api/health']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      args:
+        # NEXT_PUBLIC_* is inlined at build time, so it is the browser's URL —
+        # the published host port, not the container name.
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL}
+    ports:
+      - '${WEB_PORT}:3000'
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      # Without this, `docker compose up --wait` reports the web container ready
+      # the moment its process starts — before Next.js is listening — and
+      # anything that follows races it. Probing a real page is the honest check.
+      test: ['CMD-SHELL', 'wget -q -O /dev/null --spider http://127.0.0.1:3000/login']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+volumes:
+  crm_data:
