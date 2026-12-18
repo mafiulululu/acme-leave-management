@@ -110,7 +110,19 @@ Nothing outside these three files may be used to derive a requirement, business 
    docker compose exec api node dist/seed/seed.js
    ```
 
-4. Open http://localhost:3000 and sign in with a seeded account (employee `rina.akter@acme.example`, manager `kamal.hossain@acme.example`, HR `hr.officer@acme.example`; passwords are the `SEED_PASSWORD_*` values in `.env`).
+4. Open http://localhost:3000 and sign in. The three demo accounts are listed under [Demo Login Credentials](#demo-login-credentials); the seed also creates the `@acme.example` accounts (employee `rina.akter@acme.example`, manager `kamal.hossain@acme.example`, HR `hr.officer@acme.example`; passwords are the `SEED_PASSWORD_*` values in `.env`).
+
+## Demo Login Credentials
+
+These three accounts are created by the seed (`api/src/seed/seed-data.ts`, inserted by `api/src/seed/seed.ts`). Passwords are hashed by the existing password service (`api/src/auth/password.ts`) before insert — no plaintext password is stored in the database.
+
+| Role | Email | Password |
+|------|-------|----------|
+| Employee | `employee@gmail.com` | `12345678` |
+| Manager | `manager@gmail.com` | `12345678` |
+| HR Officer | `hr@gmail.com` | `12345678` |
+
+The demo employee reports to the demo manager, so this pair can run the apply → approve workflow end to end. Re-running the seed is safe: it is idempotent and does not duplicate accounts or reset existing data.
 
 ## Running the tests
 
