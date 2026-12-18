@@ -1,0 +1,94 @@
+# Project 1 — Leave Management (Acme Textiles).
+#
+# Authored by U-1 under D-CG-01. NFR-04 requires `docker compose up` to start
+# the stack, and that the Dockerfile and compose file build.
+#
+# Three containers and no fourth — `web`, `api` and PostgreSQL (D-P1-31,
+# component-dependency.md §11 constraint 9). `web` is U-8's Next.js app; `e2e/`
+# is not a container.
+#
+# Every value below is approved by the user on 2026-12-17 — D-CG-08 (the base
+# images) and D-CG-09 (the ports, the volume, the database name and user).
+# Neither base image is `latest`, which SECURITY-10 forbids.
+#
+# No credential appears in this file. Every secret is read from .env and is
+# never hardcoded (SECURITY-09, NFR-05).
+
+services:
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    ports:
+      # D-CG-09 — the published host port.
+      - "3001:3000"
+    environment:
+      # The name is fixed by D-CG-07; the value is composed here from the three
+      # POSTGRES_* variables so the password is written in exactly one place in
+      # .env and is never duplicated into a second variable.
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      PORT: "3000"
+      NODE_ENV: ${NODE_ENV:-development}
+      # U-3's access configuration. The four AUTH_TOKEN_* values are REQUIRED —
+      # the api refuses to start without them (no default credential). They are
+      # read from .env and never written here.
+      AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET}
+      AUTH_TOKEN_LIFETIME_SECONDS: ${AUTH_TOKEN_LIFETIME_SECONDS}
+      AUTH_TOKEN_ISSUER: ${AUTH_TOKEN_ISSUER}
+      AUTH_TOKEN_AUDIENCE: ${AUTH_TOKEN_AUDIENCE}
+      AUTH_COOKIE_NAME: ${AUTH_COOKIE_NAME:-access_token}
+      # U-3's CORS policy — the one origin the browser web app is served from.
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      # The seed reads these from local environment configuration and hashes
+      # them before insert; they are never stored in plain text or committed.
+      SEED_PASSWORD_HR_OFFICER: ${SEED_PASSWORD_HR_OFFICER}
+      SEED_PASSWORD_MANAGER: ${SEED_PASSWORD_MANAGER}
+      SEED_PASSWORD_EMPLOYEE: ${SEED_PASSWORD_EMPLOYEE}
+    depends_on:
+      - db
+    # No resource limit — RESILIENCY-09 requires the discipline; no approved
+    # source fixes a value.
+    # No healthcheck — RESILIENCY-06 requires a shallow and a deep probe, and
+    # no approved source fixes the health-endpoint path.
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      args:
+        # NEXT_PUBLIC_* is inlined at build time; its default is the api
+        # container's published host port (D-CG-09).
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:3001}
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+    depends_on:
+      - api
+
+  db:
+    image: postgres:19-alpine
+    environment:
+      # The PostgreSQL image's own required interface, not a project choice.
+      # The name and user are D-CG-09; the password comes from .env only.
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      # D-CG-09 — the volume's name. The mount path is not a project choice:
+      # the PostgreSQL 18+ image stores its data under
+      # /var/lib/postgresql/<major>/docker and requires the volume at
+      # /var/lib/postgresql (the image's own documented layout change; a mount
+      # at /var/lib/postgresql/data is rejected at start-up).
+      - leave_data:/var/lib/postgresql
+    # No ports: — the database is never published to 0.0.0.0/0, and this
+    # service publishes nothing at all (component-dependency.md §11
+    # constraint 5). `api` reaches it by service name over the Compose network.
+
+volumes:
+  # D-CG-09.
+  leave_data:
+
+# No networks: — one Compose network is required and reached by service name;
+# the Compose default provides exactly that. No approved source names a network
+# or fixes a subnet, so none is named.

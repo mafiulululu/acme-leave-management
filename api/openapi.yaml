@@ -1,0 +1,1962 @@
+openapi: 3.0.3
+
+info:
+  title: Project 1 — Leave Management (Acme Textiles)
+  version: 0.7.0
+  description: |
+    The **shared OpenAPI document**, authored by **U-3 Access and Accounts**
+    under **D-UG-01** and extended by each unit that owns an endpoint.
+
+    **NFR-01** fixes the name, the extension, the depth and the content; D-UG-01
+    fixes the authoring unit. The file path `api/openapi.yaml` is a placement
+    choice — no approved decision fixes one.
+
+    **All 17 SRS §2 endpoints appear here** (`srs.md` §2.7 — 2 authentication,
+    8 employee, 4 manager, 3 HR officer). Each unit writes the operations it
+    owns **in full**; the rest stay stubs carrying the method, the path, the
+    access rule and the status codes the SRS fixes, and **no request or response
+    schema** — those belong to the unit that owns the endpoint.
+
+    | Owning unit | Paths | Status |
+    |---|---|---|
+    | **U-3** Access and Accounts | 3 | **Full** |
+    | **U-4** Employee Leave | 6 | **Full** |
+    | **U-5** Manager Decisions | 4 | **Full** |
+    | **U-6** HR Records | 3 | **Full** |
+    | **U-7** Letters | 1 | **Full** |
+
+    **U-8** consumes this document — the web part depends on the API's HTTP
+    contract, not on a unit (`unit-of-work.md` §3.8).
+
+    **This document is a committed file, not a served one** — there is no
+    Swagger UI route and no API-docs endpoint (`logical-components.md` §3).
+
+servers:
+  - url: http://localhost:3001
+    description: |
+      The published host port of the `api` container, fixed by **D-CG-09**.
+      The base path `/api` is carried by every path below rather than by the
+      server URL, so each path here reads exactly as SRS §2 writes it.
+
+tags:
+  - name: Authentication
+    description: C-1 — owned by **U-3**. Full contract.
+  - name: Leave types
+    description: C-3 — owned by **U-3**. Full contract.
+  - name: Employee
+    description: C-4, C-5 — owned by **U-4**. Full contracts.
+  - name: Manager
+    description: C-6 — owned by **U-5**. Full contracts.
+  - name: HR officer
+    description: C-7 — owned by **U-6**. Full contracts.
+  - name: Letters
+    description: C-8 — owned by **U-7**. Full contract.
+
+security:
+  - cookieAuth: []
+  - bearerAuth: []
+
+paths:
+  # ---------------------------------------------------------------- U-3 — full
+
+  /api/auth/login:
+    post:
+      tags: [Authentication]
+      operationId: signIn
+      summary: Sign in with an email address and a password
+      description: |
+        **The only sign-in path, and the only route that takes no credential**
+        (`components.md` C-1 · SRS §2.2).
+
+        The role is **read from the account record** and from nowhere else —
+        there is no role parameter (D-P1-18 · SR-15 · FR-07). The request body
+        declares `email` and `password` **and nothing else**; U-1's global
+        validation pipe runs with `forbidNonWhitelisted: true`, so a body
+        carrying `role` is **refused with 422** rather than having the field
+        silently stripped. **QA-195's assertion is amended accordingly** — from
+        *"the role field is ignored"* to *"the field is refused, and the role is
+        read from the account record"*. The amendment is recorded, not applied;
+        QA-195 is an approved Gate F row belonging to U-9.
+
+        **Bad credentials and an inactive account answer the same 401** with the
+        same body, so the endpoint never confirms whether an account exists
+        (D-P1-41 · `business-logic-model.md` §2.1). **No token is issued on
+        either refusal.**
+
+        **The credential is set as an HttpOnly cookie in the same response.**
+        The cookie's `Max-Age` **equals the token's own expiry**, so the browser
+        discards it exactly when the API would refuse the token
+        (`business-logic-model.md` §2.2, §4.4).
+
+        Rate limiting is applied (SECURITY-11). **The threshold and the window
+        are open parameters** read from configuration with no default; when
+        unset the limiter is inert. A tripped limiter answers **401** — the same
+        refusal as bad credentials — because the approved error map has no 429.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignInRequest'
+      responses:
+        '200':
+          description: |
+            Signed in. The access token, its expiry, and the authenticated
+            user's identity and role — the role read from the account record.
+          headers:
+            Set-Cookie:
+              description: |
+                The credential cookie. `HttpOnly; Secure; SameSite=Strict;
+                Path=/api`, with `Max-Age` equal to the token's own expiry. The
+                cookie's name and `Domain` are configuration
+                (`AUTH_COOKIE_NAME`, `AUTH_COOKIE_DOMAIN`).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignInResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/auth/logout:
+    post:
+      tags: [Authentication]
+      operationId: signOut
+      summary: Clear the access-token cookie from the browser
+      description: |
+        **Authenticated, like every other route** (NFR-06, deny by default).
+        All three roles are admitted.
+
+        **It clears the browser's credential; it revokes nothing.** There is no
+        server-side revocation — no session table, no token denylist, no
+        refresh-token mechanism and no new persistence of any kind (SRS §3.7).
+        **A JWT captured before the logout remains valid until its normal
+        expiry.** The operation reads nothing beyond the credential check, writes
+        nothing, and opens no transaction.
+
+        The clearing cookie must match creation in **name**, `Path` and
+        `Domain` — a mismatch creates a **second, distinct** cookie, the original
+        survives, and the logout silently fails
+        (`business-logic-model.md` §4.2).
+
+        **Idempotent** — clearing a cookie that is already absent is not an
+        error, and the answer is the same 204 every time. This is **P-6**,
+        verified by `api/tests/auth/logout-idempotence.property.spec.ts`.
+      responses:
+        '204':
+          description: |
+            No content, and no body. The clearing cookie is written in the
+            response header.
+          headers:
+            Set-Cookie:
+              description: |
+                `<CookieName>=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00
+                GMT; Path=/api; HttpOnly; Secure; SameSite=Strict`, plus
+                `Domain` when one is configured. The same name, `Path` and
+                `Domain` as at creation.
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/leave-types:
+    get:
+      tags: [Leave types]
+      operationId: listLeaveTypes
+      summary: The three fixed leave types
+      description: |
+        **Authenticated, any role** — QA-003 proves only the 401 for no valid
+        token; there is no role restriction on this route
+        (`domain-entities.md` §5.2).
+
+        **Exactly three rows** — Annual, Sick, Casual — each with its English
+        **and** Bangla name (SRS §3.2 · NFR-14).
+
+        **There is no create, update or delete route**, and their absence is the
+        enforcement (SR-11 · FR-09 · D-P1-06, D-P1-12). The repository enforces
+        the same thing one layer down by exposing no write accessor.
+      responses:
+        '200':
+          description: The three fixed leave types.
+          content:
+            application/json:
+              schema:
+                type: array
+                minItems: 3
+                maxItems: 3
+                items:
+                  $ref: '#/components/schemas/LeaveType'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ---------------------------------------------------------------- U-4 — full
+
+  /api/leave-requests:
+    get:
+      tags: [Employee]
+      operationId: listOwnLeaveRequests
+      summary: The employee's own requests, paged and filterable by status
+      description: |
+        **C-4 · S-3 `EmployeeRequestsService.listOwn`** — `component-methods.md`
+        §5 · `domain-entities.md` §4, §8.1 · SRS §2.3.
+
+        **The actor's id is the only source of the filter.** The query carries
+        **no employee id**, so a caller cannot widen the result by asking
+        (NFR-13 · `business-rules.md` §5.1). A query carrying one is refused
+        with **422**.
+
+        **The list row carries no `reason`** — SRS §3.3 keeps the reason out of
+        the list and shows it in the detail view (D-P1-22). `decidedAt` is
+        **absent** while the request is undecided, rather than null.
+
+        **`sortBy` and `sortOrder` name U-1's own two fields** — `createdAt`
+        and `startDate`, each `ASC` or `DESC`. No approved source names a sort
+        field (`domain-entities.md` §8.4), so nothing was invented; the
+        repository's newest-first default applies when neither is supplied, and
+        a half sort falls back to it rather than inventing a half.
+
+        `page` and `pageSize` are **not bounded here** — the default (20) and
+        the maximum (100) are D-CG-07's clamp, which is the single authority on
+        both.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          required: false
+          description: Filter by status. One of the four; anything else is 422.
+          schema:
+            $ref: '#/components/schemas/LeaveRequestStatus'
+        - $ref: '#/components/parameters/LeaveYear'
+        - name: sortBy
+          in: query
+          required: false
+          description: |
+            One of U-1's own two sort fields. Supplied with `sortOrder`; a
+            `sortBy` without one falls back to the repository's default order.
+          schema:
+            type: string
+            enum: [createdAt, startDate]
+        - name: sortOrder
+          in: query
+          required: false
+          description: The direction. Supplied with `sortBy`.
+          schema:
+            type: string
+            enum: [ASC, DESC]
+      responses:
+        '200':
+          description: The caller's own requests, paged.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedLeaveRequestSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Employee]
+      operationId: submitLeaveRequest
+      summary: Submit a leave request
+      description: |
+        **C-4 · S-3 `EmployeeRequestsService.submit`** — `component-methods.md`
+        §5 · `services.md` §4.3, §5.1 · `business-logic-model.md` §5 ·
+        `domain-entities.md` §2, §5 · SRS §2.3.
+
+        **T-1 Submission.** The transaction encloses the overlap test, the
+        per-year sufficiency test, the request insert and the split-row inserts
+        — **and nothing else**. The working-day count and the year split run
+        before it.
+
+        **Both refusals run before the first write**, so a refused submission
+        writes nothing at all — not even a row to roll back (`business-rules.md`
+        §1 row 2).
+
+        **No balance row is touched.** Nothing is reserved at submission
+        (SR-03 · D-P1-09); the balance moves only on approval, which is U-5's.
+
+        **409 for both refusals** — overlap (FR-04) and insufficient balance
+        (FR-03, SR-04 · D-P1-40). The payload's `code` distinguishes them:
+        `OVERLAP` and `INSUFFICIENT_BALANCE`. The sufficiency test is **per
+        year, never on a total** — a request spanning two years must have enough
+        in each year it touches, and there is no partial approval (SR-04, SR-05
+        · D-P1-02).
+
+        **Both `PENDING` and `APPROVED` requests block an overlap.** SR-07 reads
+        *"any of the same employee's other requests"* and INV-4 carries no
+        status qualifier. A `REJECTED` or `CANCELLED` request is retained but no
+        longer represents an absence, so it does not block (SR-08 · INV-9).
+        **Open Item 27 item 7 stays open** until the user confirms the position.
+
+        **422 names the offending field in snake_case** — `end_date`,
+        `start_date`, `leave_type_id`, `reason` — while the wire itself stays
+        camelCase (`domain-entities.md` §2 · SRS §3.3).
+
+        **A touched year with no balance row is refused with the same 409.**
+        INV-2 makes the row's existence a seed precondition, and a request is
+        never granted on an unknown balance.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitLeaveRequest'
+      responses:
+        '201':
+          description: |
+            The created request, with its year splits. **201** is NestJS's own
+            default for a `POST`, so nothing overrides it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaveRequestDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/leave-requests/preview:
+    post:
+      tags: [Employee]
+      operationId: previewLeaveRequest
+      summary: Working days and balance left for a proposed range, before any request exists
+      description: |
+        **C-4 · S-3 `EmployeeRequestsService.preview`** — `component-methods.md`
+        §5 · `services.md` §4.3, §5.4 · `business-logic-model.md` §4 ·
+        `domain-entities.md` §3 · SRS §2.3 · UX-01.
+
+        **It creates nothing** — no request, no split row, no balance write, no
+        transaction. It is **not request-scoped**, so the path carries no
+        `{id}`; no `LeaveRequest` exists at the moment the preview is shown.
+
+        **It refuses on neither overlap nor an insufficient balance.** It
+        *reports*, and `projected` **may be negative on purpose** (D-P1-17) —
+        the projection shows what the balance *would* be. A refusal here would
+        make the preview a second submission path.
+
+        **The figures are the same figures the submission produces**, because
+        both call the same `domain/` functions — one rule, not two copies
+        (NFR-19). The working-day count is **backend-only**; the browser never
+        computes it.
+
+        **The body has no `reason`** — SRS §2.3 states the reason is not needed
+        to compute the figures. A body carrying one is refused with **422** by
+        U-1's `forbidNonWhitelisted` pipe.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PreviewLeaveRequest'
+      responses:
+        '200':
+          description: |
+            The working days, the year split and the balance effect.
+            **200, not 201** — nothing is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaveRequestPreview'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/leave-requests/{id}:
+    get:
+      tags: [Employee]
+      operationId: getOwnLeaveRequest
+      summary: One own request with its working days, balance impact and decision history
+      description: |
+        **C-4 · S-3 `EmployeeRequestsService.getOwn`** — `component-methods.md`
+        §5 · `business-logic-model.md` §3, §9 · `domain-entities.md` §5 ·
+        SRS §2.3.
+
+        **The `reason` is visible here and not in the list** (D-P1-22).
+
+        **Another employee's record answers 404, never 403**, and a record that
+        does not exist answers the **same** 404 — so the system does not confirm
+        that the record exists (NFR-13 · SR-14 · SECURITY-06). The object-level
+        check runs **twice**: at the boundary, before the business rules, and
+        inside the service immediately before the read is returned.
+
+        **A path id that is not a uuid answers the same 404** without reaching
+        the driver — otherwise the cast against the `uuid` column would surface
+        as an unmapped 500.
+
+        **The balance impact is expressed through the approved fields**, not
+        through a widened type: `yearSplits[0] = { year, workingDays }` plus
+        `leaveTypeCode` names the balance the portion deducts from, and `status`
+        distinguishes an impact that has been deducted (`APPROVED`) from one that
+        has not (`PENDING`). The current and projected figures come from
+        `GET /api/balances` and `POST /api/leave-requests/preview`.
+
+        **The split row's `balance_id` is written but not exposed.** A balance
+        row is uniquely identified by `(employee, leave type, leave year)` — the
+        employee is the actor, the type is `leaveTypeCode`, the year is the
+        portion's own `year` — so the portion **names** its balance through the
+        composite key rather than through a raw uuid (`domain-entities.md` §7).
+      parameters:
+        - $ref: '#/components/parameters/RecordId'
+      responses:
+        '200':
+          description: The request detail, with its year splits and decision fields.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaveRequestDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/leave-requests/{id}/cancel:
+    post:
+      tags: [Employee]
+      operationId: cancelOwnLeaveRequest
+      summary: Cancel an own request while it is Pending
+      description: |
+        **C-4 · S-3 `EmployeeRequestsService.cancel`** — `component-methods.md`
+        §5 · `services.md` §5.3 · `business-logic-model.md` §6 ·
+        `domain-entities.md` §5 · SRS §2.3.
+
+        **T-3 Cancellation.** The transaction encloses the pending check and the
+        status write — **and nothing else**. **No balance row is touched**, and
+        because nothing was reserved at submission there is nothing to release
+        (SR-03).
+
+        **409 once a decision exists** (FR-05), with `code: ALREADY_DECIDED`.
+
+        **Cancellation is a status change, not a deletion.** The record is
+        retained with status `CANCELLED` and its decided fields null
+        (INV-9 · SR-12 · D-P1-08, D-P1-24). No delete route exists anywhere in
+        the application.
+
+        **200, not 201** — it changes a status and creates nothing.
+
+        Another employee's request answers **404**, the same 404 as one that
+        does not exist.
+      parameters:
+        - $ref: '#/components/parameters/RecordId'
+      responses:
+        '200':
+          description: The cancelled request, with status `CANCELLED`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaveRequestDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/balances:
+    get:
+      tags: [Employee]
+      operationId: listOwnBalances
+      summary: The employee's own balances, per leave type per leave year
+      description: |
+        **C-5 · S-4 `EmployeeBalancesService.listOwn`** — `component-methods.md`
+        §6 · `services.md` §4.4 · `business-logic-model.md` §7 ·
+        `domain-entities.md` §6, §8.2 · SRS §2.4.
+
+        **The employee's own only.** The actor's id is the only source of the
+        filter; the query carries **no employee id**, and a query carrying one
+        is refused with **422**.
+
+        **The row carries no employee identifier** — the list is the actor's
+        own, so the actor is implied by the endpoint.
+
+        **`remainingDays` comes from `BalanceEngine.remaining`**, never from an
+        expression in the service, so the figure the employee sees is produced
+        by the same rule the sufficiency test uses (INV-3).
+
+        **There is no sort parameter.** `LeaveBalanceRepository` orders by
+        `leaveYear DESC` **fixed** and offers no option, so a parameter it would
+        ignore is not exposed. A query carrying one is refused with **422**.
+
+        **There is no write route on this path.** The balance moves only on
+        approval, and that write is U-5's `incrementUsedDays` (SR-03 ·
+        D-P1-09). The absence of the method is the enforcement.
+
+        `page` and `pageSize` are **not bounded here** — D-CG-07's clamp is the
+        single authority on the default and the maximum.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/LeaveYear'
+      responses:
+        '200':
+          description: The caller's own balances, per leave type per leave year, paged.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedLeaveBalanceView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ---------------------------------------------------------------- U-5 — full
+
+  /api/manager/leave-requests:
+    get:
+      tags: [Manager]
+      operationId: listTeamLeaveRequests
+      summary: The team's requests, Pending first
+      description: |
+        **C-6 · S-5 `ManagerService.listTeam`** — `component-methods.md` §7 ·
+        `services.md` §4.5 · `business-logic-model.md` §2 ·
+        `domain-entities.md` §2, §5.2, §6.1 · SRS §2.4.
+
+        **The team is a filter on the actor, not a parameter.** The ids come
+        from `IdentityService.resolveTeam(actor)` alone — **one level deep**, a
+        single query on `manager_id`, not a recursive traversal (Q2 · D-P1-20).
+        The query carries **no `teamId` and no employee id**, so a caller cannot
+        widen the result by asking (NFR-13 · `domain-entities.md` §5.2). A query
+        carrying either is refused with **422**.
+
+        **Pending first is part of the contract** (SRS §2.4 · FR-11), and it
+        holds **across the whole result, not merely within one page** — the
+        service reads the whole filtered set, partitions it, and pages the
+        result. `total` therefore counts every matching row, and the pending
+        rows of page 2 precede no decided row of page 1.
+
+        **The order behind "pending first" is the repository's own** —
+        newest-first. No approved source fixes the order of the non-pending rows
+        and `domain-entities.md` §6.2 records that no sort field is named for
+        this list, so **there is no sort parameter**; a query carrying one is
+        refused with **422**.
+
+        **The row carries no `reason`** (D-P1-22) and **no employee identifier**
+        — the list is the team's, so the team is implied by the endpoint.
+        `decidedAt` is **absent** while the request is undecided, rather than
+        null.
+
+        **403 for a non-manager role**, raised by `RoleGuard` before the id is
+        read. `page` and `pageSize` are **not bounded here** — D-CG-07's clamp
+        (`normalisePagedQuery`) is the single authority on the default and the
+        maximum.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          required: false
+          description: Filter by status. One of the four; anything else is 422.
+          schema:
+            $ref: '#/components/schemas/LeaveRequestStatus'
+        - $ref: '#/components/parameters/LeaveYear'
+      responses:
+        '200':
+          description: The team's requests, paged, pending first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedTeamRequestSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/manager/leave-requests/{id}:
+    get:
+      tags: [Manager]
+      operationId: getTeamLeaveRequest
+      summary: The request detail with working days, current balance and projected balance
+      description: |
+        **C-6 · S-5 `ManagerService.getTeamRequest`** — `component-methods.md`
+        §7 · `business-logic-model.md` §3, §9 · `domain-entities.md` §3 ·
+        SRS §2.4.
+
+        **The leave reason is visible here and not in the list** (SRS §2.4 ·
+        D-P1-22).
+
+        **The current and projected balances are part of this response** — one
+        entry per affected year, from `BalanceEngine.project`. `current` is the
+        remaining balance **now**; `projected` is `current − workingDays` for
+        that year and **may be negative on purpose** (D-P1-17): the projection
+        reports what the balance *would* be, and showing a negative figure to the
+        manager is the point. The refusal is `assertSufficient`'s job, and it
+        runs only when a decision is actually taken.
+
+        **Another team's request answers 404, never 403**, and a record that
+        does not exist answers the **same** 404 — so the system does not confirm
+        that the record exists (NFR-13 · SR-14 · SECURITY-06). The team check
+        runs in the service immediately before the read is returned, which is
+        what makes it unskippable (`business-logic-model.md` §9).
+
+        **No route on this path carries an ownership guard.** §9 fixes the guard
+        column for all four routes as **route role** alone, with the team
+        membership check in the service. An ownership adapter would also admit
+        the manager's *own* request through the ownership half, which is not the
+        team half and is not this unit's.
+
+        **A path id that is not a uuid answers the same 404** without reaching
+        the driver.
+      parameters:
+        - $ref: '#/components/parameters/RecordId'
+      responses:
+        '200':
+          description: |
+            The request detail, with its year splits, decision fields and the
+            current and projected balance per affected year.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamRequestDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/manager/leave-requests/{id}/approve:
+    post:
+      tags: [Manager]
+      operationId: approveLeaveRequest
+      summary: Approve a team request, with an optional comment
+      description: |
+        **C-6 · S-5 `ManagerService.approve`** — `component-methods.md` §7 ·
+        `services.md` §5.2 · `business-logic-model.md` §4 · `domain-entities.md`
+        §3, §4.1 · SRS §2.4.
+
+        **T-2 Approval.** The transaction encloses the pending check, the
+        self-approval check, the balance lock, the balance read, the per-year
+        sufficiency test, the overlap re-check, the decision write and the
+        `used_days` increments — **and nothing else**. The team and the
+        leave-type map are reads of fixed data taken outside it, so the
+        transaction encloses exactly the operations §4.1 names.
+
+        **There is no pre-check outside the transaction**, so there is no window
+        in which a stale balance passes a check and is then applied. The
+        **lock precedes the read deliberately**: the balance row is locked first
+        and read second, so the read cannot return a value another transaction
+        has already changed.
+
+        **Own team, never own** — the server refuses the self-approval, so it
+        does not depend on the UI hiding the button (BR-9 · INV-5). The refusal
+        is a **409, not a 403**: the actor *does* have the role to decide
+        requests, they may not decide **this** one.
+
+        **Every refusal runs before the first write**, so a refused approval
+        writes nothing at all — not even a row to roll back. Four distinct
+        reasons share the 409 and the payload's `code` distinguishes them
+        (D-P1-40):
+
+        | `code` | Reason |
+        |---|---|
+        | `ALREADY_DECIDED` | The request is no longer `PENDING` (INV-7 · SR-08) |
+        | `CONFLICT` | The approver is the requester — self-approval (INV-5) |
+        | `INSUFFICIENT_BALANCE` | A touched year does not cover its portion (SR-04, SR-05) |
+        | `OVERLAP` | Another of the employee's requests covers the range (SR-07 · INV-4) |
+
+        **The sufficiency test is per year, never on a total**, and there is
+        **no partial approval**: one short year refuses the whole request and no
+        balance changes (SR-04, SR-05 · D-P1-02). A touched year with no balance
+        row is refused with the same 409 — a request is never granted on an
+        unknown balance (INV-2).
+
+        **The overlap re-check excludes the request being decided** —
+        otherwise every approval would overlap with itself (boundary condition 9).
+        `PENDING` and `APPROVED` block, the choice U-4's submission carries;
+        **Open Item 27 item 7 stays open** until the user confirms the position.
+
+        **The balance moves here and nowhere else.** `used_days` is incremented
+        once per split row, each with that row's own `balance_id` and
+        `working_days`, so the total change equals the sum of the request's
+        splits (INV-8 · SR-03 · D-P1-09). `LeaveBalanceRepository.incrementUsedDays`
+        is called from exactly one place in the system — this endpoint.
+
+        **The comment is optional** (SR-10 · `domain-entities.md` §4.1). An
+        absent comment is not a refusal.
+
+        **200, not 201** — it changes a status and creates nothing. The returned
+        balances are read **after** the commit, so the figures shown are the
+        post-deduction values.
+      parameters:
+        - $ref: '#/components/parameters/RecordId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApprovalInput'
+      responses:
+        '200':
+          description: The approved request, with the balance already deducted.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamRequestDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/manager/leave-requests/{id}/reject:
+    post:
+      tags: [Manager]
+      operationId: rejectLeaveRequest
+      summary: Reject a team request, with a required comment
+      description: |
+        **C-6 · S-5 `ManagerService.reject`** — `component-methods.md` §7 ·
+        `services.md` §5.4 · `business-logic-model.md` §5 ·
+        `domain-entities.md` §3, §4.2 · SRS §2.4.
+
+        **One row write, not a transaction.** Nothing else changes, so there is
+        nothing to make atomic (`services.md` §5.4).
+
+        **A rejection touches no balance.** Nothing was reserved at submission,
+        so there is nothing to release (SR-03). The returned `current` figures
+        are therefore unchanged from before the call.
+
+        **422 when the comment is missing or empty** — a missing required field,
+        not a conflict (INV-6 · D-P1-16). The check runs in the service,
+        immediately before the first write, so a refused rejection writes nothing
+        and the request stays `PENDING` (E-04-S5 AC-2 / QA-124).
+
+        **The boundary DTO declares `comment` optional on purpose.** The
+        approved step order is `findById` → team check 404 → `assertPending` 409
+        → `assertDecidableBy` 409 → **comment check 422** → the write. A boundary
+        DTO that refused an absent comment would pre-empt that order and answer
+        422 where the approved sequence answers 409 — for the one combination no
+        criterion covers, an already-decided request with no comment. A `comment`
+        that is present but not a string is still refused at the boundary, because
+        that is a shape question and not the rule.
+
+        **409 for an already-decided request and for self-approval**, with the
+        same two reason codes the approval uses — `ALREADY_DECIDED` and
+        `CONFLICT`. No new reason code is introduced.
+
+        **The record is retained** — this route changes the status, it never
+        removes the row (INV-9 · SR-12). No delete route exists anywhere in the
+        application.
+
+        **200, not 201** — it changes a status and creates nothing.
+      parameters:
+        - $ref: '#/components/parameters/RecordId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectionInput'
+      responses:
+        '200':
+          description: The rejected request, with the comment recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamRequestDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # --------------------------------------------------------------- U-6 — full
+
+  /api/hr/leave-requests:
+    get:
+      tags: [HR officer]
+      operationId: listAllLeaveRequests
+      summary: Every employee's request records, paged and filterable
+      description: |
+        **Read-only.** `components.md` C-7 · `component-methods.md` §8 ·
+        `services.md` §4.6 · SRS §2.5 · SR-16 ·
+        `aidlc-docs/construction/u-6-hr-records/functional-design/business-logic-model.md`
+        §2 · `…/domain-entities.md` §2, §5.1 · `…/business-rules.md` §1 row 2,
+        §3.2.
+
+        **This is the one list in the system whose filter is the query rather
+        than the actor.** The HR officer is authorised to read every employee's
+        records, so the role is the authorisation and the query narrows what the
+        role already permits — `employeeId`, `status`, `year` and `leaveTypeId`
+        are all caller-supplied. On U-4's `GET /api/leave-requests` and U-5's
+        `GET /api/manager/leave-requests` the actor is the filter and no such
+        field exists.
+
+        **There is no object-level check on this route.** SR-16 grants the HR
+        officer read access to every employee's request records, so there is no
+        ownership restriction for this role to enforce — no `IdentityService
+        .assertOwns` and no ownership guard. This is the only unit in the nine
+        whose object-level check is uniformly absent.
+
+        **The row carries no `reason`** (D-P1-22) and **no employee
+        identifier** — the approved shape is the same `LeaveRequestSummary`
+        U-4's `listOwn` declares, and nothing is added to it. The reason is
+        visible in the detail, which is what SRS §3.3 fixes for the requester and
+        the HR officer.
+
+        **All four statuses are observable** — `PENDING`, `APPROVED`, `REJECTED`
+        and `CANCELLED` are all readable, because the record is retained and
+        there is no delete path anywhere in the application (SR-12 · INV-9 ·
+        D-P1-08).
+
+        **No 404 is possible here.** A filter that matches nothing answers 200
+        with an empty `items` array — the two list endpoints carry no 404 in
+        SRS §2.5.
+
+        **No sort parameter is exposed.** `domain-entities.md` §5.4 records that
+        no approved source names a sort field or a default order for the HR
+        lists, so the repository's own newest-first order stands and no parameter
+        the service would ignore is exposed.
+
+        **No transaction.** `services.md` §4.6's Transaction row is **None** —
+        there are exactly three transaction boundaries in the system, T-1, T-2
+        and T-3, and none of them is here.
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: employeeId
+          in: query
+          required: false
+          description: |
+            Narrows the list to one employee's records. **This is the whole
+            filter** — the actor's own id is never substituted for it, so an HR
+            officer may read any employee's records and an HR officer with no
+            filter reads all of them (SR-16).
+
+            **Shape-checked as a `uuid` at the boundary** — a value that is not
+            one is refused with 422 naming `employee_id` rather than reaching
+            the driver, whose cast against the `uuid` column would surface as an
+            unmapped 500.
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          description: One of the four statuses. All four are observable.
+          schema:
+            $ref: '#/components/schemas/LeaveRequestStatus'
+        - $ref: '#/components/parameters/LeaveYear'
+        - name: leaveTypeId
+          in: query
+          required: false
+          description: |
+            Narrows the list to one leave type. Shape-checked as a `uuid` at the
+            boundary, as `employeeId` is.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: |
+            Every matching request record, paged. `page` and `pageSize` are the
+            values the clamp applied, not the values the caller asked for.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedLeaveRequestSummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/hr/leave-requests/{id}:
+    get:
+      tags: [HR officer]
+      operationId: getAnyLeaveRequest
+      summary: One employee's request record with its decision history
+      description: |
+        **Read-only.** `component-methods.md` §8 · `services.md` §4.6 ·
+        SRS §2.5 · SR-16 ·
+        `aidlc-docs/construction/u-6-hr-records/functional-design/business-logic-model.md`
+        §4 · `…/domain-entities.md` §4, §5.3 · `…/business-rules.md` §3.1, §3.4.
+
+        **It returns `LeaveRequestDetail` — not `TeamRequestDetail`.** The HR
+        view carries **no `balances`**; the current and projected figures belong
+        to U-5's decision view. The eleven approved fields are the same ones
+        U-4's `getOwn`, `submit` and `cancel` return.
+
+        **The `reason` and the `managerComment` are visible here**, which SRS
+        §3.3 fixes for the requester and the HR officer (D-P1-22 · D-P1-16). The
+        reason is absent from the list and present in the detail.
+
+        **The 404 means one thing only — the request does not exist.** It is not
+        the "another user's record" 404 of U-4 and U-5, because for this role
+        there is no such thing as another user's record. `getAnyRequest` calls no
+        `IdentityService.assertOwns` and the route carries no ownership guard:
+        SR-16 grants this role read access to every employee's records, so there
+        is no ownership restriction to enforce.
+
+        **An id that is not a `uuid` answers the same 404 as a record that does
+        not exist**, tested before the value reaches the driver — this unit
+        carries no ownership adapter, so the shape test lives in the service.
+
+        **No transaction.**
+      parameters:
+        - $ref: '#/components/parameters/RecordId'
+      responses:
+        '200':
+          description: The request record, its year splits and its decision history.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LeaveRequestDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/hr/balances:
+    get:
+      tags: [HR officer]
+      operationId: listAllBalances
+      summary: Every employee's balances, per leave type per leave year
+      description: |
+        **Read-only.** `component-methods.md` §8 · `services.md` §4.6 ·
+        SRS §2.5 · SR-16 ·
+        `aidlc-docs/construction/u-6-hr-records/functional-design/business-logic-model.md`
+        §3 · `…/domain-entities.md` §3, §5.2 · `…/business-rules.md` §1 row 2,
+        §4.
+
+        **The filter is the query**, as on the request list — `employeeId` and
+        `year`, both caller-supplied, because the role is the authorisation.
+
+        **`remainingDays` is `BalanceEngine.remaining(openingDays, usedDays)`** —
+        never an arithmetic expression in the service and never in the browser.
+        The figure the HR officer reads is produced by the same rule the
+        employee's own list uses and the same rule the sufficiency test refuses
+        against, which is what makes it trustworthy (INV-3 · NFR-19).
+
+        **This unit observes INV-8 and cannot break it.** `used_days` moves only
+        on the transition to `APPROVED`, and the sole writer in the system is
+        U-5's `approve`. There is no write accessor reachable from here.
+
+        **The query carries no `leaveTypeId` and no `status`.**
+        `domain-entities.md` §5.2 fixes the balance query at exactly
+        `{ page, pageSize, employeeId?, year? }`; `LeaveBalanceQuery` happens to
+        accept a `leaveTypeId`, but no approved source exposes one here and none
+        is invented. A query carrying one is **refused with 422** by U-1's
+        `forbidNonWhitelisted: true` pipe.
+
+        **No 404 is possible here** — a filter that matches nothing answers 200
+        with an empty `items` array.
+
+        **No sort parameter is exposed.** `LeaveBalanceRepository` orders by
+        `leaveYear DESC` fixed and offers no option, so the list exposes none
+        rather than a parameter the repository would ignore.
+
+        **No transaction.**
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: employeeId
+          in: query
+          required: false
+          description: |
+            Narrows the list to one employee's balances. Shape-checked as a
+            `uuid` at the boundary, as on the request list.
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/LeaveYear'
+      responses:
+        '200':
+          description: |
+            Every matching balance, paged. `page` and `pageSize` are the values
+            the clamp applied.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedLeaveBalanceView'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ---------------------------------------------------------------- U-7 — full
+
+  /api/leave-requests/{id}/letter:
+    get:
+      tags: [Letters]
+      operationId: getApprovalLetter
+      summary: The approval letter as a downloadable PDF
+      description: |
+        The approval letter for an approved leave request, rendered on demand
+        from the retained request and a leave template and returned as a PDF
+        download. **Nothing is stored** — no PDF is written and there is no
+        letter store (D-P1-15 · SRS §3.7).
+
+        **Owner only.** The caller must be the employee who owns the request.
+        The **404** is shared by three distinct reasons — the request does not
+        exist, it is not approved, or the caller may not see it — and all three
+        answer the same `NotFoundError`, so the caller cannot tell them apart
+        (NFR-13 · SR-14 · SR-19).
+
+        **A manager who is not the owner also answers 404** — this
+        implementation follows the SRS's owner-only rule.
+
+        **This is the only route that returns a non-JSON body** (SRS §2.3).
+        The response is `application/pdf` with a `Content-Disposition` of
+        `attachment; filename="leave-letter-{id}.pdf"`.
+
+        **The route accepts EMPLOYEE and MANAGER and not HR_OFFICER** — the
+        route-role map refuses an HR officer with **403** before the handler
+        runs; the service's own 404 for that role is defence in depth.
+
+        **No transaction, no write.** The letter is generated from the
+        retained approved request.
+      parameters:
+        - $ref: '#/components/parameters/RecordId'
+        - name: locale
+          in: query
+          required: false
+          description: |
+            The letter's language. **Optional** — SRS §2.3 writes the path with
+            no query parameter, so a caller who supplies none still gets a
+            letter; the default `en` is an implementation choice (no approved
+            source fixes it). Any other value, or any other query parameter,
+            is refused with **422** by U-1's validation pipe.
+          schema:
+            type: string
+            enum: [en, bn]
+      responses:
+        '200':
+          description: |
+            The rendered PDF. The bytes are produced per request and discarded
+            once the response is written. Bangla text renders and round-trips
+            through the embedded typeface's ToUnicode map.
+          headers:
+            Content-Disposition:
+              description: |
+                `attachment; filename="leave-letter-{id}.pdf"` — the browser
+                downloads the letter rather than rendering it in place.
+              schema:
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: access_token
+      description: |
+        The access-token cookie the API issues at sign-in. **The cookie is the
+        only credential the API ever issues.** Its name is configuration
+        (`AUTH_COOKIE_NAME`); `access_token` is the value the controller falls
+        back to when the variable is unset. `Path` is fixed at `/api` and is not
+        configurable.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Accepted as a **second** reading of the credential, after the cookie
+        (`readCredential` reads the cookie first, then `Authorization: Bearer`).
+        Three approved artefacts permit the bearer form —
+        `component-dependency.md:37`, `components.md:125` and
+        `unit-of-work.md:212` — while the U-3 Functional Design artefacts
+        describe the credential as a cookie. Reading both satisfies each reading.
+
+  parameters:
+    RecordId:
+      name: id
+      in: path
+      required: true
+      description: |
+        The record's `uuid`. **Every primary key is `uuid`**
+        (`application-design.md` §4.1). **An id that is not a uuid answers the
+        same 404 as a record that does not exist** — U-4's ownership adapter
+        tests the shape before it reaches the driver, so the cast against the
+        `uuid` column never surfaces as an unmapped 500.
+      schema:
+        type: string
+        format: uuid
+
+    Page:
+      name: page
+      in: query
+      required: false
+      description: |
+        The 1-based page number. **The default is D-CG-07's**
+        (`normalisePagedQuery`), which is the single authority on both the
+        default and the maximum — so no range is declared here, because a
+        validator range would contradict the clamp.
+      schema:
+        type: integer
+        minimum: 1
+
+    PageSize:
+      name: pageSize
+      in: query
+      required: false
+      description: |
+        Rows per page. **The default (20) and the maximum (100) are D-CG-07's**
+        (`normalisePagedQuery` clamps rather than refuses), so no range is
+        declared here.
+      schema:
+        type: integer
+        minimum: 1
+
+    LeaveYear:
+      name: year
+      in: query
+      required: false
+      description: |
+        The calendar leave year, `1…9999` — the range SRS §3.4 fixes. On the
+        request list, a request **touches** a year when its range and that year
+        share at least one calendar day, so a year-crossing request appears
+        under both of its years. On the balance list it maps onto the
+        repository's `leaveYear`.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 9999
+
+  schemas:
+    SignInRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      description: |
+        **There is deliberately no `role` property** — the role is read from
+        the account record (D-P1-18). `additionalProperties: false` is the
+        document's statement of U-1's `forbidNonWhitelisted: true` pipe: a body
+        carrying `role` is **refused with 422** naming the field, not silently
+        stripped.
+      properties:
+        email:
+          type: string
+          format: email
+          description: The sign-in identifier. `User.email` is unique and not null (SRS §3.1).
+        password:
+          type: string
+          minLength: 1
+          description: |
+            Verified against `User.password_hash`. Never stored, never logged,
+            never returned. The `minLength` here is a **shape** check on the
+            submitted value, not the password policy — D-P1-19 places the policy
+            with the seed.
+
+    SignInResponse:
+      type: object
+      additionalProperties: false
+      required: [token, expiresAt, user]
+      description: |
+        `component-methods.md` §2.2 · `domain-entities.md` §2.2 ·
+        `business-logic-model.md` §2.2.
+      properties:
+        token:
+          type: string
+          description: |
+            The signed JWT. **The API also sets it as an HttpOnly cookie in the
+            same response** — the web part never reads it.
+        expiresAt:
+          type: string
+          format: date-time
+          description: |
+            The token's expiry instant, in UTC. The cookie's `Max-Age` **equals**
+            this. Times are returned in UTC and rendered in Dhaka time (UTC+6)
+            by the web part (NFR-08, NFR-12).
+        user:
+          type: object
+          additionalProperties: false
+          required: [id, fullName, role]
+          properties:
+            id:
+              type: string
+              format: uuid
+              description: The account's `uuid`.
+            fullName:
+              type: string
+              description: Bangla and English; renders correctly in both scripts (NFR-14).
+            role:
+              $ref: '#/components/schemas/Role'
+
+    Role:
+      type: string
+      enum: [EMPLOYEE, MANAGER, HR_OFFICER]
+      description: |
+        SRS §3.1 · D-P1-18. **Read from the account record only.** No route sets
+        or changes it.
+
+    LeaveType:
+      type: object
+      additionalProperties: false
+      required: [id, code, nameEn, nameBn]
+      description: |
+        `domain-entities.md` §5.1 — the wire shape. The entity is mapped to this
+        shape rather than returned whole, so the response carries exactly these
+        four fields and no column a later entity change might add.
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          description: |
+            Unique and not null (SRS §3.2). **The literal code strings are a seed
+            value with no approved value.**
+        nameEn:
+          type: string
+          description: Not null — e.g. *Annual Leave*.
+        nameBn:
+          type: string
+          description: Not null — the Bangla name (NFR-14).
+
+    # ------------------------------------------------- U-4 — the leave shapes
+
+    LeaveRequestStatus:
+      type: string
+      enum: [PENDING, APPROVED, REJECTED, CANCELLED]
+      description: |
+        SRS §3.3 · `persistence/enums.ts`. **Read from the record; no route sets
+        or changes it** except the cancellation and the manager's decision.
+
+    WorkingDate:
+      type: string
+      format: date
+      pattern: '^\d{4}-\d{2}-\d{2}$'
+      description: |
+        An ISO calendar date, `YYYY-MM-DD`. **It must be a real date** — the
+        value is parsed and read back, so `2028-02-31` is refused with 422
+        rather than silently rolling forward to 2 March
+        (`component-methods.md` §5: a refusal covers *"the dates are
+        **malformed**"*).
+
+    YearSplit:
+      type: object
+      additionalProperties: false
+      required: [year, workingDays]
+      description: |
+        `domain-entities.md` §4, §5 · `component-methods.md` §10. One entry per
+        touched year, **ascending**; **the sum of `workingDays` equals the
+        request's own `workingDays`** (INV-1).
+
+        The portion **names the balance it deducts from** through the composite
+        key `(employee, leave type, leave year)` — the employee is the actor,
+        the type is the response's `leaveTypeCode`, the year is this entry's
+        `year`. The split row's raw `balance_id` is written and not exposed
+        (`domain-entities.md` §7).
+      properties:
+        year:
+          type: integer
+          minimum: 1
+          maximum: 9999
+          description: The calendar leave year (SRS §3.4).
+        workingDays:
+          type: integer
+          minimum: 0
+          description: |
+            The working days falling in this year. **≥ 0** — a portion whose days
+            all fall on a weekend is `0`, not absent.
+
+    SubmitLeaveRequest:
+      type: object
+      additionalProperties: false
+      required: [leaveTypeId, startDate, endDate, reason]
+      description: |
+        `domain-entities.md` §2 `LeaveRequestDraft` — **all four fields, and no
+        fifth**. `additionalProperties: false` is the document's statement of
+        U-1's `forbidNonWhitelisted: true` pipe: a body carrying an employee id
+        is **refused with 422**, because the actor's id is the only source of the
+        employee.
+
+        **`endDate` must be on or after `startDate`.** That comparison is C-9's
+        `count`, which raises `ValidationError(..., 'end_date')` itself, so the
+        rule lives in exactly one place (SRS §3.3 · SR-01) and is not restated
+        as a schema constraint here.
+      properties:
+        leaveTypeId:
+          type: string
+          format: uuid
+          description: |
+            The leave type's `uuid`. **Not null** → `LeaveType` (SRS §2.3, §3.3).
+            The three fixed types come from `GET /api/leave-types`.
+        startDate:
+          $ref: '#/components/schemas/WorkingDate'
+        endDate:
+          $ref: '#/components/schemas/WorkingDate'
+        reason:
+          type: string
+          minLength: 1
+          description: |
+            **Not null and not empty** (SRS §2.3, §3.3). Visible to the requester
+            and the HR officer; not shown in the manager's pending list
+            (D-P1-22).
+
+    PreviewLeaveRequest:
+      type: object
+      additionalProperties: false
+      required: [leaveTypeId, startDate, endDate]
+      description: |
+        The same draft **without `reason`** — SRS §2.3 states the reason is not
+        needed to compute the figures. A body carrying one is refused with 422.
+      properties:
+        leaveTypeId:
+          type: string
+          format: uuid
+        startDate:
+          $ref: '#/components/schemas/WorkingDate'
+        endDate:
+          $ref: '#/components/schemas/WorkingDate'
+
+    LeaveRequestSummary:
+      type: object
+      additionalProperties: false
+      required: [id, leaveTypeCode, startDate, endDate, workingDays, status]
+      description: |
+        `domain-entities.md` §4 — the list row.
+
+        **It carries no `reason`** (D-P1-22) and **no employee identifier**.
+
+        **Returned by two endpoints with two different filters.**
+        `GET /api/leave-requests` (U-4) returns the actor's own rows, so the
+        actor is implied by the endpoint; `GET /api/hr/leave-requests` (U-6)
+        returns every employee's rows and its filter is the query. The approved
+        shape is the same in both cases and U-6 adds no field to it — no approved
+        source states whether the HR row carries the employee's identity, and
+        none is invented.
+      properties:
+        id:
+          type: string
+          format: uuid
+        leaveTypeCode:
+          type: string
+          description: The leave type's `code`, mapped through `LeaveTypeRepository.listAll`.
+        startDate:
+          $ref: '#/components/schemas/WorkingDate'
+        endDate:
+          $ref: '#/components/schemas/WorkingDate'
+        workingDays:
+          type: integer
+          minimum: 0
+          description: The computed count over the inclusive range (SRS §3.3).
+        status:
+          $ref: '#/components/schemas/LeaveRequestStatus'
+        decidedAt:
+          type: string
+          format: date-time
+          description: |
+            **Absent, not null, while undecided.** Present only once a decision
+            exists. Times are UTC and rendered in Dhaka time (UTC+6) by the web
+            part (NFR-08, NFR-12).
+
+    LeaveRequestDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - leaveTypeCode
+        - startDate
+        - endDate
+        - workingDays
+        - status
+        - reason
+        - decidedById
+        - decidedAt
+        - managerComment
+        - yearSplits
+      description: |
+        `domain-entities.md` §5 — the detail view, **eleven fields and no
+        twelfth**. Returned by `getOwn`, `submit` and `cancel` (U-4) and by
+        `getAnyRequest` (U-6) — the same type on both surfaces.
+
+        **It carries no `balances` field.** Three approved criteria require the
+        detail to show the balance impact, and they are satisfied through the
+        fields it does have — `yearSplits` plus `leaveTypeCode` name the balance
+        the portion deducts from, and `status` distinguishes an impact that has
+        been deducted from one that has not. The current and projected figures
+        come from `GET /api/balances` and `POST /api/leave-requests/preview`. No
+        approved type was widened and no field was invented.
+      properties:
+        id:
+          type: string
+          format: uuid
+        leaveTypeCode:
+          type: string
+        startDate:
+          $ref: '#/components/schemas/WorkingDate'
+        endDate:
+          $ref: '#/components/schemas/WorkingDate'
+        workingDays:
+          type: integer
+          minimum: 0
+        status:
+          $ref: '#/components/schemas/LeaveRequestStatus'
+        reason:
+          type: string
+          description: |
+            **Present here, absent from the summary** (D-P1-22). Visible to the
+            requester and the HR officer; not shown in the manager's pending
+            list.
+        decidedById:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            The decider's `uuid`. **Null iff the status is `PENDING`** (INV-7).
+        decidedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            The decision instant, in UTC. **Null iff the status is `PENDING`**
+            (INV-7).
+        managerComment:
+          type: string
+          nullable: true
+          description: |
+            **Required when `REJECTED`** (INV-6); optional when approved; null
+            while pending (D-P1-16).
+        yearSplits:
+          type: array
+          minItems: 1
+          description: One entry per touched year, ascending. The sum equals `workingDays` (INV-1).
+          items:
+            $ref: '#/components/schemas/YearSplit'
+
+    LeaveRequestPreview:
+      type: object
+      additionalProperties: false
+      required: [workingDays, yearSplits, balances]
+      description: |
+        `domain-entities.md` §3 — the preview output. **It is not request-scoped**;
+        no `LeaveRequest` exists at the moment the preview is shown, so no `id`
+        appears.
+      properties:
+        workingDays:
+          type: integer
+          minimum: 0
+          description: The total over the inclusive range, from `WorkingDayEngine.count`.
+        yearSplits:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/YearSplit'
+        balances:
+          type: array
+          minItems: 0
+          description: |
+            One entry per affected year. **A year with no balance row is absent
+            from the list and the projection reports `current = 0`** — the preview
+            reports, it never refuses.
+          items:
+            type: object
+            additionalProperties: false
+            required: [year, current, projected]
+            properties:
+              year:
+                type: integer
+                minimum: 1
+                maximum: 9999
+              current:
+                type: integer
+                description: The remaining balance **now**, from `BalanceEngine.remaining`.
+              projected:
+                type: integer
+                description: |
+                  `current − workingDays` for that year. **It may be negative**
+                  — the projection reports what the balance *would* be, and
+                  showing a negative figure is the point (D-P1-17).
+
+    LeaveBalanceView:
+      type: object
+      additionalProperties: false
+      required: [leaveTypeCode, leaveYear, openingDays, usedDays, remainingDays]
+      description: |
+        `domain-entities.md` §6 — the balance row. **It carries no employee
+        identifier.**
+
+        **Returned by two endpoints with two different filters**, as
+        `LeaveRequestSummary` is: `GET /api/balances` (U-4) returns the actor's
+        own rows, and `GET /api/hr/balances` (U-6) returns every employee's rows
+        with the query as the filter. U-6 adds no field to the approved shape.
+      properties:
+        leaveTypeCode:
+          type: string
+          description: The leave type's `code`, mapped through `LeaveTypeRepository.listAll`.
+        leaveYear:
+          type: integer
+          minimum: 1
+          maximum: 9999
+          description: The calendar year (SRS §3.4).
+        openingDays:
+          type: integer
+          minimum: 0
+          description: Seed-loaded (SRS §3.4).
+        usedDays:
+          type: integer
+          minimum: 0
+          description: |
+            **Moves only on approval**, and that write is U-5's
+            `LeaveBalanceRepository.incrementUsedDays` (SR-03 · D-P1-09).
+        remainingDays:
+          type: integer
+          description: |
+            `openingDays − usedDays`, **from `BalanceEngine.remaining`** — never
+            an expression in the service, so the figure the employee sees is
+            produced by the same rule the sufficiency test uses (INV-3).
+
+    PagedLeaveRequestSummary:
+      type: object
+      additionalProperties: false
+      required: [items, page, pageSize, total]
+      description: |
+        The paged envelope every list answers (FR-12 · NFR-01). `page` and
+        `pageSize` are **the values the clamp applied**, not the values the
+        caller asked for.
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LeaveRequestSummary'
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+          description: The total row count matching the filter, across all pages.
+
+    PagedLeaveBalanceView:
+      type: object
+      additionalProperties: false
+      required: [items, page, pageSize, total]
+      description: The paged envelope (FR-12 · NFR-01).
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LeaveBalanceView'
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+
+    # ------------------------------------------------- U-5 — the decision shapes
+
+    TeamRequestSummary:
+      type: object
+      additionalProperties: false
+      required: [id, leaveTypeCode, startDate, endDate, workingDays, status]
+      description: |
+        `domain-entities.md` §2 — the team list row. **It carries no `reason`**
+        (D-P1-22) and **no employee identifier**: the list is the team's, so the
+        team is implied by the endpoint.
+      properties:
+        id:
+          type: string
+          format: uuid
+        leaveTypeCode:
+          type: string
+          description: The leave type's `code`, mapped through `LeaveTypeRepository.listAll`.
+        startDate:
+          $ref: '#/components/schemas/WorkingDate'
+        endDate:
+          $ref: '#/components/schemas/WorkingDate'
+        workingDays:
+          type: integer
+          minimum: 0
+          description: The computed count over the inclusive range (SRS §3.3).
+        status:
+          $ref: '#/components/schemas/LeaveRequestStatus'
+        decidedAt:
+          type: string
+          format: date-time
+          description: |
+            **Absent, not null, while undecided.** Present only once a decision
+            exists. Times are UTC and rendered in Dhaka time (UTC+6) by the web
+            part (NFR-08, NFR-12).
+
+    TeamRequestDetail:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - leaveTypeCode
+        - startDate
+        - endDate
+        - workingDays
+        - status
+        - reason
+        - decidedById
+        - decidedAt
+        - managerComment
+        - yearSplits
+        - balances
+      description: |
+        `domain-entities.md` §3 — the manager's decision view. **The eleven
+        approved `LeaveRequestDetail` fields plus `balances`**, which is what
+        makes this type distinct: the current remaining balance and the balance
+        projected after approval, per affected year (Q6's answer · D-P1-17).
+
+        Returned by `getTeamLeaveRequest`, `approveLeaveRequest` and
+        `rejectLeaveRequest`. The figures are read **after** the decision has
+        committed, so after an approval they are the post-deduction values and
+        after a rejection they are unchanged — a rejection touches no balance
+        row (SR-03).
+      properties:
+        id:
+          type: string
+          format: uuid
+        leaveTypeCode:
+          type: string
+        startDate:
+          $ref: '#/components/schemas/WorkingDate'
+        endDate:
+          $ref: '#/components/schemas/WorkingDate'
+        workingDays:
+          type: integer
+          minimum: 0
+        status:
+          $ref: '#/components/schemas/LeaveRequestStatus'
+        reason:
+          type: string
+          description: |
+            **Present here, absent from the summary** (D-P1-22 · SRS §2.4). The
+            manager reads the reason on the decision view.
+        decidedById:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            The decider's `uuid`. **Null iff the status is `PENDING`** (INV-7).
+        decidedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            The decision instant, in UTC. **Null iff the status is `PENDING`**
+            (INV-7).
+        managerComment:
+          type: string
+          nullable: true
+          description: |
+            **Required when `REJECTED`** (INV-6); optional when approved; null
+            while pending (D-P1-16).
+        yearSplits:
+          type: array
+          minItems: 1
+          description: One entry per touched year, ascending. The sum equals `workingDays` (INV-1).
+          items:
+            $ref: '#/components/schemas/YearSplit'
+        balances:
+          type: array
+          minItems: 1
+          description: |
+            One entry per affected year, from `BalanceEngine.project` — never an
+            arithmetic expression assembled in the service and never computed in
+            the browser (NFR-19). The same shape `LeaveRequestPreview.balances`
+            carries, produced by the same function.
+          items:
+            $ref: '#/components/schemas/BalanceProjection'
+
+    BalanceProjection:
+      type: object
+      additionalProperties: false
+      required: [year, current, projected]
+      description: |
+        `component-methods.md` §11 · `domain-entities.md` §1.6, §3 — the
+        `BalanceProjection` value type, on the wire.
+
+        **A year with no balance row is present with `current = 0`**, so
+        `projected = −workingDays`. `project` never refuses; it must emit one
+        entry per affected year.
+      properties:
+        year:
+          type: integer
+          minimum: 1
+          maximum: 9999
+        current:
+          type: integer
+          description: The remaining balance **now**, from `BalanceEngine.remaining`.
+        projected:
+          type: integer
+          description: |
+            `current − workingDays` for that year. **It may be negative** — the
+            projection reports what the balance *would* be, and showing a
+            negative figure to the manager is the point (D-P1-17). The refusal is
+            `assertSufficient`'s job, and it runs only when a decision is
+            actually taken.
+
+    PagedTeamRequestSummary:
+      type: object
+      additionalProperties: false
+      required: [items, page, pageSize, total]
+      description: |
+        The paged envelope every list answers (FR-12 · NFR-01). `page` and
+        `pageSize` are **the values the clamp applied**, not the values the
+        caller asked for.
+
+        **`items` is pending first across the whole result, not merely within
+        one page** — the service reads the whole filtered set, partitions it and
+        pages the result, so `total` counts every matching row (SRS §2.4 · FR-11).
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TeamRequestSummary'
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+          description: The total row count matching the filter, across all pages.
+
+    ApprovalInput:
+      type: object
+      additionalProperties: false
+      description: |
+        `domain-entities.md` §4.1 — `ApprovalInput { comment?: string }`.
+        **An approval may carry a comment and may not** (SR-10), so nothing is
+        `required` here and an empty body is accepted.
+
+        `additionalProperties: false` is the document's statement of U-1's
+        `forbidNonWhitelisted: true` pipe: a body carrying a `status` or a
+        `decidedById` is **refused with 422** naming the field — the decision is
+        the route, not the body.
+      properties:
+        comment:
+          type: string
+          description: |
+            Recorded as `manager_comment`. Optional on an approval (SR-10); null
+            when the body carries none.
+
+    RejectionInput:
+      type: object
+      additionalProperties: false
+      description: |
+        `domain-entities.md` §4.2 — `RejectionInput { comment: string }`.
+
+        **`comment` is deliberately not `required` in this schema.** The approved
+        step order is `findById` → team check 404 → `assertPending` 409 →
+        `assertDecidableBy` 409 → **comment check 422** → the write
+        (`business-logic-model.md` §5.1). A boundary that refused an absent
+        comment would pre-empt that order and answer 422 where the approved
+        sequence answers 409 — for the one combination no criterion covers, an
+        already-decided request with no comment. **The service owns the rule**,
+        which is also where `component-methods.md` §7's Raises row puts it: an
+        absent **or empty** comment answers **422 naming `comment`**, and the
+        request stays `PENDING` (INV-6 · D-P1-16 · E-04-S5 AC-2 / QA-124).
+
+        A `comment` that is present but not a string is still refused at the
+        boundary with 422 — that is a shape question, not the rule.
+      properties:
+        comment:
+          type: string
+          description: |
+            **Required by the rule, optional by the shape.** An absent or empty
+            value answers 422 from the service, naming `comment`.
+
+    ErrorPayload:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      description: |
+        `domain-entities.md` §7 · `component-methods.md` §1.1, §1.2, §16 ·
+        NFR-07. **The body is always this shape.** `code` is a **reason code,
+        never a status code**; `message` is plain words with no internal detail;
+        `field` is present only where there is an offending input.
+
+        **Several distinct reasons share the 409**, and `code` is what tells them
+        apart (D-P1-40). `OVERLAP`, `INSUFFICIENT_BALANCE` and `ALREADY_DECIDED`
+        are U-4's; U-5 reuses `ALREADY_DECIDED` and `INSUFFICIENT_BALANCE` and
+        adds none of its own.
+      properties:
+        code:
+          type: string
+          description: The reason code.
+          enum:
+            - UNAUTHENTICATED
+            - FORBIDDEN_ROLE
+            - NOT_FOUND
+            - VALIDATION_ERROR
+            - CONFLICT
+            - UNPROCESSABLE
+            - INTERNAL_ERROR
+            - OVERLAP
+            - INSUFFICIENT_BALANCE
+            - ALREADY_DECIDED
+        message:
+          type: string
+        field:
+          type: string
+          description: |
+            Present only on the 422 cases — the offending input, **in
+            snake_case** (`end_date`, `start_date`, `leave_type_id`, `reason`),
+            which is the first token of the first constraint string.
+
+  responses:
+    Unauthorized:
+      description: |
+        **401** — no credential, a malformed, forged or expired token, bad
+        credentials, or an inactive account. The four are deliberately
+        indistinguishable, so the endpoint does not confirm whether an account
+        or a record exists.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorPayload'
+          example:
+            code: UNAUTHENTICATED
+            message: Authentication is required.
+
+    Forbidden:
+      description: |
+        **403** — a valid credential, but the wrong role for the route. Raised
+        **after** authentication, so a caller with no credential answers 401 and
+        never learns that a role would have been wrong (`business-rules.md` §3.1).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorPayload'
+          example:
+            code: FORBIDDEN_ROLE
+            message: This role may not perform this action.
+
+    NotFound:
+      description: |
+        **404** — the record belongs to another user or another team, **or does
+        not exist**. The two are deliberately indistinguishable, so the system
+        does not confirm that the record exists (NFR-13 · SR-14 · SECURITY-06).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorPayload'
+          example:
+            code: NOT_FOUND
+            message: The requested record was not found.
+
+    Conflict:
+      description: |
+        **409** — the request is refused against the caller's own current state.
+        The status is shared by several distinct reasons; the payload's `code`
+        distinguishes them (D-P1-40).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorPayload'
+          example:
+            code: CONFLICT
+            message: The request cannot be applied in its current state.
+
+    UnprocessableEntity:
+      description: |
+        **422** — invalid input, naming the bad field. Raised by U-1's global
+        validation pipe before the handler runs.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorPayload'
+          example:
+            code: VALIDATION_ERROR
+            message: email must be a valid email address
+            field: email
+
+    InternalError:
+      description: |
+        **500** — the fail-closed generic failure (D-CG-07). No stack trace, no
+        database message, no internal path, no framework version. The detail is
+        logged; the response does not carry it.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorPayload'
+          example:
+            code: INTERNAL_ERROR
+            message: An unexpected error occurred

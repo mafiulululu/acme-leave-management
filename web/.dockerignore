@@ -1,0 +1,13 @@
+# Keeps the build context small and keeps secrets out of the image.
+# NFR-10 requires a .dockerignore beside each Dockerfile covering .git and .env.
+
+.git
+.gitignore
+.env
+.env.*
+node_modules
+.next
+out
+coverage
+*.log
+*.tsbuildinfo

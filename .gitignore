@@ -1,0 +1,46 @@
+# --- Secrets and environment ---
+.env
+.env.*
+!.env.example
+
+# --- AI tool folders (skills, settings, caches) ---
+# Assessment rule: "Never commit an AI tool folder, its skills or its settings."
+# The starter's .gitignore covers .env and every AI tool folder.
+.agents/
+.claude/
+.devin/
+.pochi/
+.aidlc/
+.vscode/
+
+# --- Dependencies ---
+node_modules/
+.pnpm-store/
+
+# --- Build output ---
+dist/
+build/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# --- Logs ---
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# --- OS noise ---
+.DS_Store
+Thumbs.db
+
+# --- Test artefacts ---
+playwright-report/
+test-results/
+blob-report/
+.playwright/
+
+# --- Python bytecode ---
+__pycache__/
+*.pyc

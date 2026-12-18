@@ -1,0 +1,16 @@
+{
+  "name": "leave-management-e2e",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Project 1 — Leave Management (Acme Textiles). The end-to-end Playwright suite (U-9).",
+  "license": "UNLICENSED",
+  "scripts": {
+    "test": "playwright test",
+    "test:web": "playwright test --project=chromium",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1",
+    "@types/node": "^22.10.2"
+  }
+}
